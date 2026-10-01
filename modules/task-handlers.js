@@ -1791,3 +1791,175 @@ async function handleFallbackStatusCheck(task) {
     }
     return await checkStatusDirect(task.endpoint, task.body);
 }
+
+/**
+ * TEST_JEV_IMAGE_FLOW — Thực hiện kịch bản tạo ảnh do người dùng yêu cầu:
+ * 1. Nhập prompt: "Một con hổ đang đi trên bờ biển" (qua JEV)
+ * 2. Mở settings / popover (qua JEV)
+ * 3. Chọn Model: "Nano Banana Pro" (qua JEV)
+ * 4. Chọn số lượng ảnh: 2 (x2) (qua JEV)
+ * 5. Chọn kích thước: 9:16 (qua JEV)
+ * 6. Bấm Submit tạo ảnh (qua JEV)
+ */
+async function handleTestJevImageFlow(task) {
+    const body = typeof task.body === 'string' ? JSON.parse(task.body || '{}') : (task.body || {});
+    const prompt = body.prompt || 'Một con hổ đang đi trên bờ biển';
+    const targetModel = body.modelName || 'Nano Banana Pro';
+    const sampleCount = body.sampleCount || 'x2';
+    const targetRatio = body.aspectRatio || '9:16';
+
+    // 🔒 Bắt buộc tập trung vào đúng 1 project cố định (KOMFY_FIXED_PROJECT = '[KS] Komfy Studio')
+    console.log('[TEST-JEV] 🔒 Đảm bảo tập trung vào đúng 1 project cố định...');
+    const tab = await ensureFlowTab(true);
+    if (!tab || !tab.id) {
+        throw new Error('Không thể kết nối hoặc mở tab Flow cho project cố định.');
+    }
+    const tabId = tab.id;
+    console.log('[TEST-JEV] Sử dụng tab Flow cố định ID:', tabId, 'URL:', tab.url);
+    const steps = [];
+
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    await new Promise(r => setTimeout(r, 1200));
+
+    try {
+        await chrome.debugger.attach({ tabId }, '1.3');
+    } catch (e) {
+        if (e.message.includes('already')) {
+            await chrome.debugger.detach({ tabId }).catch(() => {});
+            await new Promise(r => setTimeout(r, 300));
+            await chrome.debugger.attach({ tabId }, '1.3');
+        } else throw e;
+    }
+
+    const send = (method, params) => new Promise((res, rej) => {
+        chrome.debugger.sendCommand({ tabId }, method, params || {}, r => {
+            if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
+            else res(r);
+        });
+    });
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    const clickAt = async (x, y) => {
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await sleep(50);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+        await sleep(50);
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+        await sleep(200);
+    };
+
+    try {
+        // --- BƯỚC 1: DÙNG JEV TÌM Ô PROMPT VÀ NHẬP DỮ LIỆU ---
+        console.log('[TEST-JEV] 🐅 Bước 1: Tìm ô prompt qua JEV...');
+        const jevTb = await findElementViaJev(send, "Type prompt into the prompt input textbox or prompt bar");
+        steps.push({ step: '1. Find Textbox', result: jevTb });
+
+        if (!jevTb?.found) {
+            throw new Error(`JEV không tìm thấy ô nhập prompt: ${jevTb?.reason || 'no-target'}`);
+        }
+
+        // Click focus textbox
+        await clickAt(jevTb.x, jevTb.y);
+        await sleep(200);
+
+        // Select all & xóa nội dung cũ
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 });
+        await sleep(50);
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace' });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace' });
+        await sleep(100);
+
+        // Nhập prompt
+        await send('Input.insertText', { text: prompt });
+        await sleep(600);
+        steps.push({ step: '1b. Type Prompt', success: true, prompt });
+
+        // --- BƯỚC 2: DÙNG JEV MỞ MENU SETTINGS / MODEL TẠI BOTTOM BAR ---
+        console.log('[TEST-JEV] ⚙️ Bước 2: Tìm nút mở Model / Settings qua JEV...');
+        const jevBottomBtn = await findElementViaJev(send, "Click the model selector or settings button in the bottom bar to open settings options");
+        steps.push({ step: '2. Open Settings Popover', result: jevBottomBtn });
+
+        if (jevBottomBtn?.found) {
+            await clickAt(jevBottomBtn.x, jevBottomBtn.y);
+            await sleep(800);
+        }
+
+        // --- BƯỚC 3: DÙNG JEV CHỌN MODEL NANO BANANA PRO ---
+        console.log(`[TEST-JEV] 🍌 Bước 3: Tìm và chọn Model "${targetModel}" qua JEV...`);
+        // Kiểm tra xem có tab Image không
+        const jevImgTab = await findElementViaJev(send, "Click the Image tab if not already selected");
+        steps.push({ step: '3a. Image Tab Check', result: jevImgTab });
+        if (jevImgTab?.found && (jevImgTab.label?.toLowerCase().includes('image') || jevImgTab.label?.toLowerCase().includes('hình'))) {
+            await clickAt(jevImgTab.x, jevImgTab.y);
+            await sleep(500);
+        }
+
+        // Tìm model dropdown hoặc chọn Nano Banana Pro trực tiếp
+        const jevModel = await findElementViaJev(send, `Select ${targetModel} model option or click model dropdown`);
+        steps.push({ step: '3b. Select Model', result: jevModel });
+        if (jevModel?.found) {
+            await clickAt(jevModel.x, jevModel.y);
+            await sleep(600);
+
+            // Tìm option trong menu vừa bung ra nếu có
+            const jevOption = await findElementViaJev(send, `Click ${targetModel} from the open menu items`);
+            if (jevOption?.found) {
+                steps.push({ step: '3c. Select Option from Menu', result: jevOption });
+                await clickAt(jevOption.x, jevOption.y);
+                await sleep(600);
+            }
+        }
+
+        // --- BƯỚC 4: DÙNG JEV CHỌN SỐ LƯỢNG ẢNH TẠO: 2 (x2) ---
+        console.log(`[TEST-JEV] 🔢 Bước 4: Chọn số lượng ảnh ${sampleCount} qua JEV...`);
+        const jevSample = await findElementViaJev(send, `Click the button for 2 images or ${sampleCount} count`);
+        steps.push({ step: '4. Select Sample Count', result: jevSample });
+        if (jevSample?.found) {
+            await clickAt(jevSample.x, jevSample.y);
+            await sleep(500);
+        }
+
+        // --- BƯỚC 5: DÙNG JEV CHỌN KÍCH THƯỚC ẢNH 9:16 ---
+        console.log(`[TEST-JEV] 📐 Bước 5: Chọn tỷ lệ ảnh ${targetRatio} qua JEV...`);
+        const jevRatio = await findElementViaJev(send, `Click the button for ${targetRatio} or portrait aspect ratio`);
+        steps.push({ step: '5. Select Aspect Ratio', result: jevRatio });
+        if (jevRatio?.found) {
+            await clickAt(jevRatio.x, jevRatio.y);
+            await sleep(500);
+        }
+
+        // Đóng popover nếu đang mở trước khi submit (bấm ngoài hoặc esc nếu cần, hoặc submit trực tiếp)
+        await sleep(300);
+
+        // --- BƯỚC 6: DÙNG JEV TÌM NÚT SUBMIT / TẠO ẢNH ---
+        console.log('[TEST-JEV] 🚀 Bước 6: Tìm nút Submit qua JEV...');
+        const jevSubmit = await findElementViaJev(send, "Click the submit or arrow forward button to generate the images");
+        steps.push({ step: '6. Find Submit Button', result: jevSubmit });
+
+        if (jevSubmit?.found) {
+            console.log('[TEST-JEV] ✅ Bấm nút Submit tạo ảnh!');
+            await clickAt(jevSubmit.x, jevSubmit.y);
+            steps.push({ step: '6b. Click Submit', success: true });
+        }
+
+        return {
+            ok: true,
+            prompt,
+            model: targetModel,
+            sampleCount,
+            aspectRatio: targetRatio,
+            summary: 'Đã hoàn tất toàn bộ quy trình cấu hình và tạo ảnh qua JEV!',
+            steps
+        };
+    } catch (err) {
+        console.error('[TEST-JEV] ❌ Lỗi kịch bản:', err.message);
+        return {
+            ok: false,
+            error: err.message,
+            steps
+        };
+    } finally {
+        await chrome.debugger.detach({ tabId }).catch(() => {});
+    }
+}

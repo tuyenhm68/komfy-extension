@@ -2,9 +2,12 @@
 
 async function findFlowTab() {
     const tabs = await chrome.tabs.query({});
-    const flowTabs = tabs.filter(t => t.url && t.url.includes('labs.google'));
+    const flowTabs = tabs.filter(t => t.url && (t.url.includes('flow.google.com') || t.url.includes('labs.google')));
     if (flowTabs.length === 0) return null;
-    const projectTab = flowTabs.find(t => t.url.includes('/tools/flow/project/'));
+    // Ưu tiên tab đang active hoặc tab project
+    const activeFlowTab = flowTabs.find(t => t.active && t.url.includes('/project/'));
+    if (activeFlowTab) return activeFlowTab;
+    const projectTab = flowTabs.find(t => t.url.includes('/project/'));
     return projectTab || flowTabs[0];
 }
 
@@ -254,8 +257,15 @@ async function _ensureFlowTabInner(focusTab) {
     const currentUrl = currentTabInfo.url || '';
     const locMatch = currentUrl.match(/\/fx(\/[a-z]{2}(?:-[a-z]{2})?)?\/tools\/flow/);
     const savedLoc = locMatch?.[1] || '';
-    const storedData = await new Promise(r => chrome.storage.local.get(['komfySingleProjectId', 'komfyLocale'], r));
-    const storedLocale = storedData.komfyLocale || savedLoc;
+    // Kiểm tra nếu tab hiện tại đã nằm sẵn trong một project (flow.google.com/project/... hoặc labs.google/.../project/...)
+    const activeProjectMatch = currentUrl.match(/\/project\/([a-zA-Z0-9_-]+)/);
+    if (activeProjectMatch) {
+        const currentProjectId = activeProjectMatch[1];
+        sessionData.projectId = currentProjectId;
+        await chrome.storage.local.set({ komfySingleProjectId: currentProjectId });
+        console.log('[Komfy] ✅ Tab Flow đã ở sẵn trong project cố định:', currentProjectId);
+        return await chrome.tabs.get(tabId).catch(() => tab);
+    }
 
     // Read single cached project ID
     let cachedProjectId = storedData.komfySingleProjectId || null;

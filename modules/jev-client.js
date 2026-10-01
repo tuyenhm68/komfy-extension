@@ -68,8 +68,13 @@ async function findElementViaJev(send, goal, options = {}) {
 
         const snapData = snapResult?.result?.value;
         if (!snapData || !Array.isArray(snapData.actions) || snapData.actions.length === 0) {
-            console.warn('[JevClient] ⚠️ Snapshot returned 0 actions.');
-            return { found: false, reason: 'empty-snapshot' };
+            console.warn('[JevClient] ⚠️ Snapshot returned 0 actions:', snapResult);
+            return {
+                found: false,
+                reason: 'empty-snapshot',
+                rawSnapResult: snapResult,
+                scriptLength: (self.JEV_SNAPSHOT_SCRIPT || JEV_SNAPSHOT_SCRIPT || '').length
+            };
         }
 
         console.log(`[JevClient] Captured ${snapData.actions.length} interactive elements. Consulting JEV...`);
@@ -81,8 +86,14 @@ async function findElementViaJev(send, goal, options = {}) {
         });
 
         if (!decision || !decision.ok || !decision.target) {
-            console.warn(`[JevClient] ⚠️ JEV could not determine target: ${decision?.error || 'no target'}`);
-            return { found: false, reason: decision?.error || 'no-target' };
+            console.warn(`[JevClient] ⚠️ JEV could not determine target: ${decision?.error || decision?.operation || 'no target'}`);
+            return {
+                found: false,
+                reason: decision?.error || `operation-${decision?.operation || 'none'}-no-target`,
+                decision,
+                capturedCount: snapData.actions.length,
+                sampleLabels: snapData.actions.slice(0, 8).map(a => `[${a.role}] ${a.label}`)
+            };
         }
 
         const target = decision.target;

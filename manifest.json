@@ -1,4 +1,4 @@
-﻿{
+{
     "manifest_version": 3,
     "name": "Komfy Bridge",
     "version": "2.0.266",
@@ -29,11 +29,13 @@
     "content_scripts": [
         {
             "matches": [
-                "*://labs.google/fx/*"
+                "*://labs.google/fx/*",
+                "*://flow.google.com/*"
             ],
             "include_globs": [
                 "*labs.google/fx/*/tools/flow*",
-                "*labs.google/fx/tools/flow*"
+                "*labs.google/fx/tools/flow*",
+                "*flow.google.com/*"
             ],
             "js": [
                 "content_fetch_interceptor.js"
@@ -43,11 +45,13 @@
         },
         {
             "matches": [
-                "*://labs.google/fx/*"
+                "*://labs.google/fx/*",
+                "*://flow.google.com/*"
             ],
             "include_globs": [
                 "*labs.google/fx/*/tools/flow*",
-                "*labs.google/fx/tools/flow*"
+                "*labs.google/fx/tools/flow*",
+                "*flow.google.com/*"
             ],
             "js": [
                 "content_main.js"
@@ -57,11 +61,13 @@
         },
         {
             "matches": [
-                "*://labs.google/fx/*"
+                "*://labs.google/fx/*",
+                "*://flow.google.com/*"
             ],
             "include_globs": [
                 "*labs.google/fx/*/tools/flow*",
-                "*labs.google/fx/tools/flow*"
+                "*labs.google/fx/tools/flow*",
+                "*flow.google.com/*"
             ],
             "js": [
                 "content_isolated.js"

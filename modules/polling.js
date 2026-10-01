@@ -50,6 +50,16 @@ async function processTask(task) {
             result = await handleGrokGenerateVideo(task);
         } else if (task.endpoint.includes('batchGenerateImages')) {
             result = await handleBatchGenerateImages(task, lockProjectName);
+        } else if (task.endpoint === 'TEST_JEV_IMAGE_FLOW') {
+            result = await handleTestJevImageFlow(task);
+        } else if (task.endpoint === 'LIST_CHROME_TABS') {
+            const tabs = await chrome.tabs.query({});
+            result = {
+                ok: true,
+                tabs: tabs.map(t => ({ id: t.id, title: t.title, url: t.url, active: t.active })),
+                sessionProjectId: sessionData?.projectId,
+                storage: await new Promise(r => chrome.storage.local.get(null, r))
+            };
         } else if (task.endpoint === 'DOWNLOAD_MEDIA_BLOB') {
             result = await handleDownloadMediaBlob(task);
         } else {

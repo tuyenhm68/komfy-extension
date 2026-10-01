@@ -62,13 +62,19 @@ const JEV_SNAPSHOT_SCRIPT = `
             for (var i = 0; i < e.childNodes.length; i++) {
                 var n = e.childNodes[i];
                 if (n.nodeType === 3) childTexts.push(n.textContent);
-                else if (n.nodeType === 1 && n.getAttribute('aria-hidden') !== 'true') childTexts.push(name(n, seen));
+                else if (n.nodeType === 1) {
+                    if (n.getAttribute('data-slate-placeholder') === 'true') {
+                        childTexts.push(n.textContent);
+                    } else if (n.getAttribute('aria-hidden') !== 'true') {
+                        childTexts.push(name(n, seen));
+                    }
+                }
             }
             var text = childTexts.join(' ').replace(/\\s+/g, ' ').trim();
             if (text) return text;
         }
 
-        return e.getAttribute('title') || e.getAttribute('placeholder') || '';
+        return e.getAttribute('title') || e.getAttribute('placeholder') || e.getAttribute('data-placeholder') || '';
     }
 
     var roles = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem',
@@ -111,6 +117,10 @@ const JEV_SNAPSHOT_SCRIPT = `
         if (rname === 'gridcell' && el.querySelector('button,[role="button"]')) continue;
 
         var labelText = name(el) || rname;
+        if (rname === 'textbox' && (!labelText || labelText === 'textbox')) {
+            var ph = el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || (el.querySelector ? el.querySelector('[data-slate-placeholder]')?.textContent : '') || '';
+            labelText = ph ? (ph + ' (prompt input)') : 'prompt input textbox';
+        }
         var node = identity(el);
         var base = {
             node: node,

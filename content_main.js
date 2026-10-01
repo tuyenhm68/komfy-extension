@@ -3,7 +3,8 @@
 
 // Guard: tranh inject nhieu lan (background co the inject lai khi restart)
 if (window.__KOMFY_LOADED__) {
-    console.log('[Komfy] content_main.js already loaded, skipping re-init');
+    console.log('[Komfy] content_main.js already loaded, re-syncing state & token...');
+    if (typeof window.__tryExtractToken === 'function') window.__tryExtractToken();
 } else {
     window.__KOMFY_LOADED__ = true;
     console.log('[Komfy] content_main.js loaded');
