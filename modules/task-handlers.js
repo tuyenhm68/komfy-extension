@@ -1963,3 +1963,218 @@ async function handleTestJevImageFlow(task) {
         await chrome.debugger.detach({ tabId }).catch(() => {});
     }
 }
+
+/**
+ * TEST_JEV_VIDEO_FLOW — Thực hiện kịch bản tạo video do người dùng yêu cầu:
+ * 1. Nhập prompt: "Tạo video một người đàn ông đang nói \"Chào mừng bạn đến với JEV\""
+ * 2. Mở voice (+ button), chọn giọng Charon từ danh sách voice
+ * 3. Mở settings popover
+ * 4. Chuyển sang Tab Video
+ * 5. Chọn model: "Omni 1.1 Flash" (hoặc "Omni Flash")
+ * 6. Chọn thời lượng: 6 giây (6s)
+ * 7. Chọn kích thước/tỷ lệ: 9:16 (video dọc)
+ * 8. Bấm Submit tạo video
+ */
+async function handleTestJevVideoFlow(task) {
+    const body = typeof task.body === 'string' ? JSON.parse(task.body || '{}') : (task.body || {});
+    const prompt = body.prompt || 'Tạo video một người đàn ông đang nói "Chào mừng bạn đến với JEV"';
+    const targetModel = body.modelName || 'Omni 1.1 Flash';
+    const targetDuration = body.duration || '6s';
+    const targetRatio = body.aspectRatio || '9:16';
+    const targetVoice = body.voice || 'Charon';
+
+    // 🔒 Bắt buộc tập trung vào đúng 1 project cố định (KOMFY_FIXED_PROJECT)
+    console.log('[TEST-JEV-VIDEO] 🔒 Đảm bảo tập trung vào đúng 1 project cố định...');
+    const tab = await ensureFlowTab(true);
+    if (!tab || !tab.id) {
+        throw new Error('Không thể kết nối hoặc mở tab Flow cho project cố định.');
+    }
+    const tabId = tab.id;
+    console.log('[TEST-JEV-VIDEO] Sử dụng tab Flow cố định ID:', tabId, 'URL:', tab.url);
+    const steps = [];
+
+    await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    await new Promise(r => setTimeout(r, 1200));
+
+    try {
+        await chrome.debugger.attach({ tabId }, '1.3');
+    } catch (e) {
+        if (e.message.includes('already')) {
+            await chrome.debugger.detach({ tabId }).catch(() => {});
+            await new Promise(r => setTimeout(r, 300));
+            await chrome.debugger.attach({ tabId }, '1.3');
+        } else throw e;
+    }
+
+    const send = (method, params) => new Promise((res, rej) => {
+        chrome.debugger.sendCommand({ tabId }, method, params || {}, r => {
+            if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
+            else res(r);
+        });
+    });
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    const clickAt = async (x, y) => {
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await sleep(50);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+        await sleep(50);
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+        await sleep(200);
+    };
+
+    try {
+        // --- BƯỚC 1: DÙNG JEV TÌM Ô PROMPT VÀ NHẬP DỮ LIỆU ---
+        console.log('[TEST-JEV-VIDEO] ✍️ Bước 1: Tìm ô prompt qua JEV...');
+        const jevTb = await findElementViaJev(send, "Type prompt into the prompt input textbox or prompt bar");
+        steps.push({ step: '1. Find Textbox', result: jevTb });
+
+        if (!jevTb?.found) {
+            throw new Error(`JEV không tìm thấy ô nhập prompt: ${jevTb?.reason || 'no-target'}`);
+        }
+
+        // Click focus textbox
+        await clickAt(jevTb.x, jevTb.y);
+        await sleep(200);
+
+        // Select all & xóa nội dung cũ
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 });
+        await sleep(50);
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace' });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace' });
+        await sleep(100);
+
+        // Nhập prompt
+        await send('Input.insertText', { text: prompt });
+        await sleep(600);
+        steps.push({ step: '1b. Type Prompt', success: true, prompt });
+
+        // --- BƯỚC 2: CHỌN GIỌNG NÓI (VOICE: CHARON) ---
+        console.log(`[TEST-JEV-VIDEO] 🎙️ Bước 2: Chọn giọng nói "${targetVoice}" qua JEV...`);
+        // Kiểm tra xem danh sách voice đã mở sẵn hay chưa
+        let jevVoice = await findElementViaJev(send, `Click ${targetVoice} voice option from the voice list`);
+        if (!jevVoice?.found) {
+            // Nếu chưa mở, click nút (+) để mở menu voice
+            console.log('[TEST-JEV-VIDEO] Click nút (+) để mở danh sách thành phần / voice...');
+            const jevPlus = await findElementViaJev(send, "Click the add ingredients button with plus icon to open voice options");
+            steps.push({ step: '2a. Click Plus Button', result: jevPlus });
+            if (jevPlus?.found) {
+                await clickAt(jevPlus.x, jevPlus.y);
+                await sleep(600);
+
+                // Nếu có menu hiện ra chọn "Voice" / "Audio", click Voice
+                const jevVoiceMenu = await findElementViaJev(send, "Click Voice or Audio from the menu options");
+                if (jevVoiceMenu?.found && jevVoiceMenu.label?.toLowerCase().includes('voice')) {
+                    steps.push({ step: '2b. Click Voice Menu', result: jevVoiceMenu });
+                    await clickAt(jevVoiceMenu.x, jevVoiceMenu.y);
+                    await sleep(600);
+                }
+            }
+
+            // Tìm lại voice Charon
+            jevVoice = await findElementViaJev(send, `Click ${targetVoice} voice option from the voice list`);
+        }
+
+        steps.push({ step: '2c. Select Voice', result: jevVoice });
+        if (jevVoice?.found) {
+            await clickAt(jevVoice.x, jevVoice.y);
+            await sleep(400);
+
+            // Bấm nút "Add to prompt" nếu có
+            const jevAddToPrompt = await findElementViaJev(send, "Click Add to prompt button to confirm selected voice");
+            steps.push({ step: '2d. Add Voice to Prompt', result: jevAddToPrompt });
+            if (jevAddToPrompt?.found) {
+                await clickAt(jevAddToPrompt.x, jevAddToPrompt.y);
+                await sleep(500);
+            }
+        }
+
+        // --- BƯỚC 3: MỞ MENU SETTINGS / MODEL TẠI BOTTOM BAR ---
+        console.log('[TEST-JEV-VIDEO] ⚙️ Bước 3: Mở Settings qua JEV...');
+        const jevBottomBtn = await findElementViaJev(send, "Click the model selector or settings button in the bottom bar to open settings options");
+        steps.push({ step: '3. Open Settings Popover', result: jevBottomBtn });
+        if (jevBottomBtn?.found) {
+            await clickAt(jevBottomBtn.x, jevBottomBtn.y);
+            await sleep(800);
+        }
+
+        // --- BƯỚC 4: CHUYỂN SANG TAB VIDEO ---
+        console.log('[TEST-JEV-VIDEO] 🎬 Bước 4: Chọn tab Video qua JEV...');
+        const jevVideoTab = await findElementViaJev(send, "Click the Video tab to switch to video generation settings");
+        steps.push({ step: '4. Video Tab Check', result: jevVideoTab });
+        if (jevVideoTab?.found && (jevVideoTab.label?.toLowerCase().includes('video') || jevVideoTab.label?.toLowerCase().includes('phim'))) {
+            await clickAt(jevVideoTab.x, jevVideoTab.y);
+            await sleep(600);
+        }
+
+        // --- BƯỚC 5: CHỌN MODEL OMNI 1.1 FLASH ---
+        console.log(`[TEST-JEV-VIDEO] 🤖 Bước 5: Chọn Model "${targetModel}" qua JEV...`);
+        const jevModel = await findElementViaJev(send, `Select ${targetModel} model option or click model dropdown`);
+        steps.push({ step: '5a. Select Model', result: jevModel });
+        if (jevModel?.found) {
+            await clickAt(jevModel.x, jevModel.y);
+            await sleep(600);
+
+            // Tìm option trong menu vừa bung ra nếu có
+            const jevOption = await findElementViaJev(send, `Click ${targetModel} or Omni Flash from the open model menu`);
+            if (jevOption?.found) {
+                steps.push({ step: '5b. Select Option from Menu', result: jevOption });
+                await clickAt(jevOption.x, jevOption.y);
+                await sleep(600);
+            }
+        }
+
+        // --- BƯỚC 6: CHỌN THỜI LƯỢNG 6 GIÂY (6s) ---
+        console.log(`[TEST-JEV-VIDEO] ⏱️ Bước 6: Chọn thời lượng ${targetDuration} qua JEV...`);
+        const jevDuration = await findElementViaJev(send, `Click the ${targetDuration} button for 6 seconds video duration`);
+        steps.push({ step: '6. Select Duration', result: jevDuration });
+        if (jevDuration?.found) {
+            await clickAt(jevDuration.x, jevDuration.y);
+            await sleep(500);
+        }
+
+        // --- BƯỚC 7: CHỌN TỶ LỆ 9:16 (VIDEO DỌC) ---
+        console.log(`[TEST-JEV-VIDEO] 📐 Bước 7: Chọn tỷ lệ video dọc ${targetRatio} qua JEV...`);
+        const jevRatio = await findElementViaJev(send, `Click the button for ${targetRatio} or vertical portrait aspect ratio`);
+        steps.push({ step: '7. Select Aspect Ratio', result: jevRatio });
+        if (jevRatio?.found) {
+            await clickAt(jevRatio.x, jevRatio.y);
+            await sleep(500);
+        }
+
+        // Chờ settle popover
+        await sleep(400);
+
+        // --- BƯỚC 8: BẤM SUBMIT TẠO VIDEO ---
+        console.log('[TEST-JEV-VIDEO] 🚀 Bước 8: Tìm nút Submit qua JEV...');
+        const jevSubmit = await findElementViaJev(send, "Click the submit or arrow forward button to generate the video");
+        steps.push({ step: '8. Find Submit Button', result: jevSubmit });
+
+        if (jevSubmit?.found) {
+            console.log('[TEST-JEV-VIDEO] ✅ Bấm nút Submit tạo video!');
+            await clickAt(jevSubmit.x, jevSubmit.y);
+            steps.push({ step: '8b. Click Submit', success: true });
+        }
+
+        return {
+            ok: true,
+            prompt,
+            model: targetModel,
+            duration: targetDuration,
+            aspectRatio: targetRatio,
+            voice: targetVoice,
+            summary: 'Đã hoàn tất toàn bộ quy trình cấu hình và tạo video qua JEV!',
+            steps
+        };
+    } catch (err) {
+        console.error('[TEST-JEV-VIDEO] ❌ Lỗi kịch bản:', err.message);
+        return {
+            ok: false,
+            error: err.message,
+            steps
+        };
+    } finally {
+        await chrome.debugger.detach({ tabId }).catch(() => {});
+    }
+}

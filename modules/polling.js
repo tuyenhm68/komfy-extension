@@ -52,6 +52,21 @@ async function processTask(task) {
             result = await handleBatchGenerateImages(task, lockProjectName);
         } else if (task.endpoint === 'TEST_JEV_IMAGE_FLOW') {
             result = await handleTestJevImageFlow(task);
+        } else if (task.endpoint === 'TEST_JEV_VIDEO_FLOW') {
+            result = await handleTestJevVideoFlow(task);
+        } else if (task.endpoint === 'DEBUG_SNAPSHOT') {
+            const tab = await findFlowTab();
+            if (!tab) throw new Error('No flow tab found');
+            const tabId = tab.id;
+            try { await chrome.debugger.detach({ tabId }).catch(() => {}); } catch(_) {}
+            await chrome.debugger.attach({ tabId }, '1.3');
+            const send = (m, p) => new Promise((res, rej) => chrome.debugger.sendCommand({ tabId }, m, p || {}, r => chrome.runtime.lastError ? rej(new Error(chrome.runtime.lastError.message)) : res(r)));
+            try {
+                const snap = await send('Runtime.evaluate', { expression: self.JEV_SNAPSHOT_SCRIPT || JEV_SNAPSHOT_SCRIPT, returnByValue: true });
+                result = { ok: true, tabUrl: tab.url, actions: snap?.result?.value?.actions || [] };
+            } finally {
+                await chrome.debugger.detach({ tabId }).catch(() => {});
+            }
         } else if (task.endpoint === 'LIST_CHROME_TABS') {
             const tabs = await chrome.tabs.query({});
             result = {
